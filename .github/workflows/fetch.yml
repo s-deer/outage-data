@@ -1,0 +1,105 @@
+name: Fetch schedules
+# Triggered by the outage-schedule Telegram bot via workflow_dispatch on every check
+# (about every 5 minutes). Fetches the DTEK pages with Playwright (they are behind an
+# anti-bot challenge, plain HTTP gets a placeholder), extracts DisconSchedule.fact/preset
+# and the attention banner into data/<region>.json and commits only real changes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: 'Optional: only this region id (a key of REGION_SOURCES_JSON)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fetch
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      REGION_SOURCES_JSON: ${{ vars.REGION_SOURCES_JSON }}
+      REGION: ${{ github.event.inputs.region }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Fetch HTML
+        run: node scripts/fetch_regions_playwright.mjs ${REGION:+"$REGION"}
+
+      - name: Parse HTML into data/*.json
+        id: parse
+        run: |
+          set -euo pipefail
+          regions="${REGION:-$(node -e 'console.log(Object.keys(JSON.parse(process.env.REGION_SOURCES_JSON)).join(" "))')}"
+          for r in $regions; do
+            node scripts/parse_fact.js --region "$r" --in "outputs/$r.html" --out "data/$r.json" --pretty
+          done
+          echo "regions=$regions" >> "$GITHUB_OUTPUT"
+
+      - name: Keep only real changes
+        id: changes
+        run: node scripts/changed.mjs ${{ steps.parse.outputs.regions }}
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git add data/*.json 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "[INFO] No changes"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "data: $(git diff --cached --name-only | xargs -n1 basename | sed 's/\.json$//' | paste -sd, -)"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "[WARN] Push failed (attempt $attempt), rebasing"
+            git pull --rebase -q origin main
+            sleep $((attempt * 2))
+          done
+          echo "[ERROR] Push failed after retries" >&2
+          exit 1
+
+      - name: Upload HTML snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: html
+          path: outputs/*.html
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: Fail on regions that did not update
+        if: steps.changes.outputs.failed != ''
+        run: |
+          echo "[ERROR] Failed regions: ${{ steps.changes.outputs.failed }}" >&2
+          exit 1

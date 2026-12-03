@@ -1,0 +1,16 @@
+{
+  "name": "outage-data",
+  "version": "1.0.0",
+  "description": "DTEK outage schedules (Kyiv region, Kyiv city) as JSON, fetched with Playwright. Fetch and parse scripts copied from github.com/Baskerville42/outage-data-ua (MIT).",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "fetch": "node scripts/fetch_regions_playwright.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
