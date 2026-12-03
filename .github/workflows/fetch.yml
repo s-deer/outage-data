@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   fetch:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # Playwright 1.56 has no Chromium build for 26.04 (ubuntu-latest)
     timeout-minutes: 15
     env:
       REGION_SOURCES_JSON: ${{ vars.REGION_SOURCES_JSON }}
@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-ms-playwright-${{ hashFiles('package-lock.json') }}
+          key: ubuntu-24.04-ms-playwright-${{ hashFiles('package-lock.json') }}
 
       - name: Install Chromium
         if: steps.playwright-cache.outputs.cache-hit != 'true'
